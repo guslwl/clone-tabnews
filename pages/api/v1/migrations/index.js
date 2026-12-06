@@ -1,49 +1,47 @@
+import { createRouter } from "next-connect";
 import migrationRunner from "node-pg-migrate";
 import { resolve } from "node:path";
 import database from "infra/database.js";
+import controller from "infra/controller.js";
 
-async function migrations(request, response) {
-  const allowedMethods = ["GET", "POST"];
-  if (!allowedMethods.includes(request.method)) {
-    return response.status(405).json({
-      error: `Method ${request.method} is not allowed`,
-    });
-  }
+const router = createRouter();
 
+router.get(getHandler).post(postHandler);
+
+export default router.handler(controller.errorHandlers);
+
+async function getHandler(request, response) {
+  const pendingMigrations = await migrations({ dryRun: true });
+  response.status(200).json(pendingMigrations);
+}
+
+async function postHandler(request, response) {
+  const migratedMigrations = await migrations({
+    dryRun: false,
+  });
+
+  const statusCode = migratedMigrations.length > 0 ? 201 : 200;
+  response.status(statusCode).json(migratedMigrations);
+}
+
+async function migrations({ dryRun }) {
   let dbClient;
 
   try {
     dbClient = await database.getNewClient();
 
-    const defaultMigrationOptions = {
+    const migrationOptions = {
       dbClient: dbClient,
-      dryRun: true,
+      dryRun,
       dir: resolve("infra", "migrations"),
       direction: "up",
       verbose: true,
       migrationsTable: "pgmigrations",
     };
 
-    if (request.method == "GET") {
-      const pendingMigrations = await migrationRunner(defaultMigrationOptions);
-      response.status(200).json(pendingMigrations);
-    }
-
-    if (request.method == "POST") {
-      const migratedMigrations = await migrationRunner({
-        ...defaultMigrationOptions,
-        dryRun: false,
-      });
-
-      const statusCode = migratedMigrations.length > 0 ? 201 : 200;
-      response.status(statusCode).json(migratedMigrations);
-    }
-  } catch (e) {
-    console.error(e);
-    throw e;
+    const migrations = await migrationRunner(migrationOptions);
+    return migrations;
   } finally {
-    await dbClient.end();
+    await dbClient?.end();
   }
 }
-
-export default migrations;
